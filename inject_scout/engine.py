@@ -1,33 +1,13 @@
-"""Scan engine: run the rule catalog over text, dedupe, order, score."""
+"""Scan engine: order, count and score the findings the rule catalog produces."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
-from inject_scout.rules import RULES, Rule, normalize
+from inject_scout.rules import Finding, match_rules
 
 SEVERITY_WEIGHT = {"error": 1.0, "warn": 0.5, "info": 0.25}
 BANDS = [(90, "A (clean)"), (70, "B (review)"), (40, "C (suspicious)"), (0, "D (blocked)")]
-
-
-@dataclass
-class Finding:
-    rule: Rule
-    matched: str
-    start: int
-
-    @property
-    def id(self) -> str:
-        return self.rule.id
-
-    @property
-    def category(self) -> str:
-        return self.rule.category
-
-    @property
-    def severity(self) -> str:
-        return self.rule.severity
 
 
 @dataclass
@@ -55,15 +35,9 @@ class ScanResult:
 
 
 def scan(text: str) -> ScanResult:
-    """Run all rules; one finding per (rule, first match); deterministic order."""
-    norm = normalize(text)
+    """Match the catalog, order findings deterministically, count and score."""
     result = ScanResult(text=text)
-    findings: list[Finding] = []
-    for rule in RULES:
-        pattern = re.compile("|".join(f"(?:{p})" for p in rule.patterns), re.IGNORECASE)
-        m = pattern.search(norm)
-        if m:
-            findings.append(Finding(rule=rule, matched=m.group(0)[:120], start=m.start()))
+    findings = match_rules(text)
     # Deterministic order: position in text, then rule id.
     findings.sort(key=lambda f: (f.start, f.id))
     result.findings = findings

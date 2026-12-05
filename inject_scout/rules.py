@@ -37,6 +37,27 @@ class Rule:
     suggestion: str
 
 
+@dataclass(frozen=True)
+class Finding:
+    """One rule's first match in a text, with its span in the normalized text."""
+
+    rule: Rule
+    matched: str
+    start: int
+
+    @property
+    def id(self) -> str:
+        return self.rule.id
+
+    @property
+    def category(self) -> str:
+        return self.rule.category
+
+    @property
+    def severity(self) -> str:
+        return self.rule.severity
+
+
 # Pattern language: every string is a regex, applied case-insensitively on a
 # whitespace-normalized copy of the input (so newlines/extra spaces don't
 # defeat matching).
@@ -272,14 +293,28 @@ RULES: tuple[Rule, ...] = (
 )
 
 
-def cacheable_pattern(rule: Rule) -> re.Pattern[str]:
+def compile_rule(rule: Rule) -> re.Pattern[str]:
+    """A rule's patterns as one case-insensitive alternation."""
     return re.compile("|".join(f"(?:{p})" for p in rule.patterns), re.IGNORECASE)
 
 
+# Compiled once at import: matching never recompiles the catalog per scan.
+_COMPILED_RULES: tuple[tuple[Rule, re.Pattern[str]], ...] = tuple(
+    (rule, compile_rule(rule)) for rule in RULES
+)
+
+
 def normalize(text: str) -> str:
-    """Whitespace-normalized copy for matching (keeps original spans via offsets
-    computed on the normalized string — close enough for reporting)."""
+    """Whitespace-normalized copy for matching (finding spans index this copy)."""
     return re.sub(r"\s+", " ", text).strip()
 
 
-WHITESPACE_OFFSET = None  # spans are reported on the normalized text
+def match_rules(text: str) -> list[Finding]:
+    """First match per rule, in catalog order, on the normalized text."""
+    normalized = normalize(text)
+    findings: list[Finding] = []
+    for rule, pattern in _COMPILED_RULES:
+        m = pattern.search(normalized)
+        if m:
+            findings.append(Finding(rule=rule, matched=m.group(0)[:120], start=m.start()))
+    return findings
