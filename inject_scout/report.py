@@ -31,12 +31,14 @@ class Report:
     * notes:   per-path read errors / missed corpus ids.
     * summary: demo summary line.
     * extra:   demo payload fields.
+    * missed:  demo violations; `deliver` exits 1 under strict when set.
     """
 
     entries: list[tuple[str, ScanResult]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     summary: str | None = None
     extra: dict = field(default_factory=dict)
+    missed: int = 0
 
 
 # ---------------------------------------------------------------- adapters
@@ -177,9 +179,9 @@ def deliver(report: Report, fmt: str, out: str | None = None, strict: bool = Fal
 
     Depth-3 seam: format selection, document layout, file writing
     (mkdir parents, trailing newline), stdout writing and the strict exit
-    code (1 iff strict and any entry has result.errors, else 0) all live
-    here.  Callers only choose a format and a sink; they never touch a
-    renderer or print themselves.
+    code (1 iff strict and any entry has result.errors or `missed` is set,
+    else 0) all live here.  Callers only choose a format and a sink; they
+    never touch a renderer or print themselves.
     """
     rendered = render_report(report, fmt)
     if out:
@@ -189,7 +191,8 @@ def deliver(report: Report, fmt: str, out: str | None = None, strict: bool = Fal
         print(f"report written to {path}")
     else:
         sys.stdout.write(rendered.rstrip() + "\n")
-    return 1 if (strict and any(entry[1].errors for entry in report.entries)) else 0
+    failed = any(entry[1].errors for entry in report.entries) or report.missed
+    return 1 if (strict and failed) else 0
 
 
 # Keep the three renderers public for one release (tests import them).

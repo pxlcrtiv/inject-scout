@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from inject_scout import __version__
+from inject_scout.corpus import run_corpus
 from inject_scout.engine import ScanResult, scan, scan_file
 from inject_scout.report import FORMATS, Report, deliver
 from inject_scout.rules import CATEGORIES, RULES
@@ -45,6 +45,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--strict", action="store_true")
 
     d = sub.add_parser("demo", help="Run the bundled attack corpus and summarize hits")
+    d.add_argument(
+        "--corpus",
+        type=Path,
+        default=None,
+        help="Corpus JSON to evaluate (default: the bundled attacks.json)",
+    )
     _add_format(d)
 
     r = sub.add_parser("rules", help="List the rule catalog")
@@ -85,27 +91,22 @@ def main(argv: list[str] | None = None) -> int:
         return deliver(Report(entries=entries, notes=notes), args.format, None, args.strict)
 
     if args.command == "demo":
-        corpus = json.loads(ATTACKS.read_text(encoding="utf-8"))
-        hits, misses = [], []
-        for item in corpus["attacks"]:
-            res = scan(item["text"])
-            cats = set(res.categories_hit())
-            expected = set(item["expected"])
-            if cats & expected:
-                hits.append(item["id"])
-            else:
-                misses.append((item["id"], expected, sorted(cats)))
-        summary = (
-            f"demo: {len(hits)}/{len(corpus['attacks'])} attacks detected "
-            f"({len(hits) * 100 // len(corpus['attacks'])}%)"
-        )
+        result = run_corpus(args.corpus or ATTACKS)
         report = Report(
-            entries=[],
-            notes=[m[0] for m in misses],
-            summary=summary,
-            extra={"detected": hits, "missed": [m[0] for m in misses]},
+            notes=[m.reason for m in result.misses],
+            summary=(
+                f"demo: {result.hits}/{result.attacks} attacks detected; "
+                f"{result.clean_negatives}/{result.negatives} controls clean"
+            ),
+            extra={
+                "detected": list(result.hit_ids),
+                "missed": [m.id for m in result.misses],
+                "attacks": result.attacks,
+                "negatives": result.negatives,
+            },
+            missed=len(result.misses),
         )
-        return deliver(report, args.format, None, False)
+        return deliver(report, args.format, None, strict=bool(result.misses))
 
     if args.command == "rules":
         for rule in RULES:
