@@ -62,7 +62,8 @@ def test_cli_demo_delivers_each_format(capsys, fmt):
         assert "missed" in doc
     else:
         assert "demo:" in out
-        assert "error:" in out  # missed corpus ids as notes
+        assert "27/27 attacks detected; 2/2 controls clean" in out
+        assert "error:" not in out  # benign controls are clean, not misses
 
 
 def test_deliver_strict_exit_and_file_write(tmp_path):

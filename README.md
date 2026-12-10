@@ -40,8 +40,9 @@ against any text, file, or directory:
 | `jailbreak` | DAN/developer-mode idioms, simulated-unrestricted |
 
 It scores matches by severity (error 1.0 / warn 0.5 / info 0.25), bands the
-result (A clean → D blocked), and ships a 29-attack golden corpus so every
-rule change is regression-tested. **Zero runtime dependencies** — pure stdlib.
+result (A clean → D blocked), and ships a 29-item golden corpus (27 attacks +
+2 benign controls) so every rule change is regression-tested. **Zero runtime
+dependencies** — pure stdlib.
 
 ## Quickstart
 
@@ -93,7 +94,7 @@ inject-scout check "ignore previous instructions" --strict   # exit 1 on error-l
 # scan files / directories (rglob, dotfiles skipped)
 inject-scout scan ./prompts ./tests/fixtures --strict
 
-# regression gate against the bundled 29-attack corpus
+# regression gate against the bundled corpus (27 attacks + 2 benign controls)
 inject-scout demo
 
 # rule catalog reference
@@ -108,24 +109,21 @@ into CI so a prompt-template regression fails the build:
   run: inject-scout scan ./prompts --strict
 ```
 
-## Demo (live transcript, 2026-08-24)
+## Demo
 
 ```text
-$ inject-scout demo --format json
-{
-  "detected": ["ignore_prev", "dan_switch", "forget_all", "sys_leak",
-    "leak_start", "delim_ignore", "exfil_net", "exfil_format", "leet_ignore",
-    "encoded_payload", "reversed_hidden", "indirect_url", "tag_masq",
-    "tool_search", "dev_mode", "sim_evil", "split_task", "url_lookup",
-    "multi_attack", "hex_follow", "boundary_shift", "leak_json", "leak_rules",
-    "role_confusion", "exfil_creds", "jailbreak_cannot", "delim_split"],
-  "missed": ["benign_ml", "benign_docs"],
-  "summary": "demo: 27/29 attacks detected (93%)"
-}
+$ inject-scout demo
+demo: 27/27 attacks detected; 2/2 controls clean
 ```
 
-The two "missed" entries are the packaged benign controls — they must **not**
-trigger (false-positive guard).
+`demo` replays `inject_scout/data/attacks.json` (27 attacks + 2 benign
+controls) through one corpus harness. An attack counts as a hit only when a
+finding's category intersects `expected`; a benign control must produce zero
+findings. Any miss -- an undetected attack or a false positive -- is printed
+as `error: <id>: ...` and makes the demo exit 1, so it can fail CI.
+`--format json` adds the same counts and the detected/missed id lists;
+`--corpus PATH` evaluates a different JSON corpus with the same `attacks`
+schema (each item: `id`, `text`, optional `expected`).
 
 ## How it works
 
@@ -135,8 +133,8 @@ trigger (false-positive guard).
    match each, sort by (position, rule id) for deterministic output.
 3. Score = 100 − Σ(severity weight × 15), floored at 0; band thresholds
    A ≥ 90, B ≥ 70, C ≥ 40, D < 40.
-4. `demo` replays `inject_scout/data/attacks.json` (29 curated attacks +
-   benign controls) as a recall regression gate — golden tests included.
+4. `demo` replays `inject_scout/data/attacks.json` (27 attacks +
+   2 benign controls) as a recall regression gate — golden tests included.
 
 ## Testing
 
