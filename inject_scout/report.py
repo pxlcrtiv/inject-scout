@@ -204,8 +204,14 @@ def _render_markdown_report(doc: Document) -> str:
 
 
 def _json_document(doc: Document) -> dict:
-    """One JSON document for every entry count; metadata is never dropped."""
-    body = dict(doc.extra)  # flat extras stay at the top level (demo compatibility)
+    """One JSON document for every entry count; metadata is never dropped.
+
+    Structured keys (notes/summary/extra/missed) are laid down first, then
+    caller-supplied extras are applied last so they stay authoritative at
+    the top level -- matching the pre-refactor `doc.update(report.extra)`
+    ordering (e.g. demo's top-level `missed` id list beats the int count).
+    """
+    body: dict = {}
     if len(doc.entries) == 1:
         body.update(_render_json_obj(doc.entries[0][1]))
     else:
@@ -216,6 +222,7 @@ def _json_document(doc: Document) -> dict:
     body["summary"] = doc.summary
     body["extra"] = dict(doc.extra)
     body["missed"] = doc.missed
+    body.update(doc.extra)  # caller extras win (e.g. demo's missed id list beats this int)
     return body
 
 
