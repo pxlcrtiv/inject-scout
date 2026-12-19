@@ -1,10 +1,12 @@
-"""Report delivery: one seam, three renderers.
+"""Report delivery: one seam, three adapters.
 
-Public surface: FORMATS, Report, render_report, deliver, plus the three
-renderers as public aliases of the internal adapters.  Callers supply a
-Report and a format; everything else (adapter selection, layout, JSON
-document assembly, file/stdout sink, strict exit code) lives behind the
-seam in this module so it cannot drift across the CLI branches.
+Public surface: FORMATS, Report, Document, assemble, render_report, deliver,
+plus the three single-result renderers as public aliases.  Callers supply a
+Report and a format; `assemble` builds the Document once (entries -> notes ->
+summary, with extras and the missed count) and the adapters only decide
+typography.  Every adapter sees the same Document, so no format can drop a
+note or summary by branching on the entry count; the file/stdout sink and
+strict exit code live in `deliver`.
 """
 
 from __future__ import annotations
@@ -13,8 +15,10 @@ import json
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from inject_scout.engine import ScanResult
+from inject_scout.rules import Finding
 
 FORMATS = ("text", "markdown", "json")
 
@@ -39,6 +43,45 @@ class Report:
     summary: str | None = None
     extra: dict = field(default_factory=dict)
     missed: int = 0
+
+
+Entry = tuple[str, ScanResult]
+
+
+@dataclass(frozen=True)
+class Document:
+    """The assembled report, independent of format.
+
+    Built once per command by `assemble` and handed to every adapter.  The
+    fields are the whole payload: entries, notes, summary, extras and the
+    missed count, so an adapter cannot silently drop one.
+    """
+
+    entries: tuple[Entry, ...]
+    notes: tuple[str, ...]
+    summary: str | None
+    extra: dict
+    missed: int
+
+
+def assemble(report: Report) -> Document:
+    """The one assembly seam: entries -> notes -> summary, decided once."""
+    return Document(
+        entries=tuple(report.entries),
+        notes=tuple(report.notes),
+        summary=report.summary,
+        extra=dict(report.extra),
+        missed=report.missed,
+    )
+
+
+def _ordered(doc: Document) -> list[tuple[str, object]]:
+    """The canonical entries -> notes -> summary order, shared by text/markdown."""
+    ordered: list[tuple[str, object]] = [("entry", entry) for entry in doc.entries]
+    ordered.extend(("note", note) for note in doc.notes)
+    if doc.summary:
+        ordered.append(("summary", doc.summary))
+    return ordered
 
 
 # ---------------------------------------------------------------- adapters
@@ -103,74 +146,94 @@ def _render_json_obj(result: ScanResult) -> dict:
     }
 
 
-def _render_text_report(report: Report) -> str:
+def _render_text_report(doc: Document) -> str:
     lines: list[str] = []
-    if report.entries:
-        for idx, (label, result) in enumerate(report.entries):
-            if len(report.entries) > 1:
+    for kind, payload in _ordered(doc):
+        if kind == "entry":
+            label, result = cast(Entry, payload)
+            if len(doc.entries) > 1:
                 lines.append(f"== {label}")
             lines.append(_render_text(result))
-    for note in report.notes:
-        lines.append(f"error: {note}")
-    if report.summary:
-        lines.append(report.summary)
+        elif kind == "note":
+            lines.append(f"error: {payload}")
+        else:
+            lines.append(str(payload))
     return "\n".join(lines)
 
 
-def _render_markdown_report(report: Report) -> str:
+def _markdown_prelude(doc: Document) -> list[str]:
     lines = ["# inject-scout report", ""]
-    if report.entries:
-        if len(report.entries) == 1:
-            lines.append(f"- **Input:** {report.entries[0][1].text} chars")
+    if doc.entries:
+        if len(doc.entries) == 1:
+            lines.append(f"- **Input:** {len(doc.entries[0][1].text)} chars")
         else:
-            for label, result in report.entries:
+            for label, result in doc.entries:
                 lines.append(f"- **{label}:** {len(result.text)} chars")
-    total_errors = sum(r.errors for _, r in report.entries)
-    total_warnings = sum(r.warnings for _, r in report.entries)
-    total_infos = sum(r.infos for _, r in report.entries)
+    total_errors = sum(result.errors for _, result in doc.entries)
+    total_warnings = sum(result.warnings for _, result in doc.entries)
+    total_infos = sum(result.infos for _, result in doc.entries)
     lines.append(
         f"- **Findings:** {total_errors} error(s), {total_warnings} warning(s), {total_infos} info"
     )
     lines.append("")
     lines.append("| Severity | Rule | Category | Match | Explanation | Suggestion |")
     lines.append("| --- | --- | --- | --- | --- | --- |")
-    for _, result in report.entries:
-        for f in result.findings:
-            esc = f.matched.replace("|", "\\|")
-            lines.append(
-                f"| {f.severity} | `{f.id}` | {f.category} | `{esc}` | {f.rule.explanation} | {f.rule.suggestion} |"
-            )
-    for note in report.notes:
-        lines.append(f"- error: {note}")
-    if report.summary:
-        lines.append(report.summary)
+    return lines
+
+
+def _markdown_row(finding: Finding) -> str:
+    esc = finding.matched.replace("|", "\\|")
+    return (
+        f"| {finding.severity} | `{finding.id}` | {finding.category} | `{esc}` "
+        f"| {finding.rule.explanation} | {finding.rule.suggestion} |"
+    )
+
+
+def _render_markdown_report(doc: Document) -> str:
+    lines = _markdown_prelude(doc)
+    for kind, payload in _ordered(doc):
+        if kind == "entry":
+            entry = cast(Entry, payload)
+            for finding in entry[1].findings:
+                lines.append(_markdown_row(finding))
+        elif kind == "note":
+            lines.append(f"- error: {payload}")
+        else:
+            lines.append(str(payload))
     return "\n".join(lines)
 
 
-def _render_json_report(report: Report) -> str:
-    entries = report.entries
-    if len(entries) == 1:
-        doc = _render_json_obj(entries[0][1])
+def _json_document(doc: Document) -> dict:
+    """One JSON document for every entry count; metadata is never dropped."""
+    body = dict(doc.extra)  # flat extras stay at the top level (demo compatibility)
+    if len(doc.entries) == 1:
+        body.update(_render_json_obj(doc.entries[0][1]))
     else:
-        doc = {
-            "files": [{"path": label, **_render_json_obj(res)} for label, res in entries],
-            "notes": list(report.notes),
-            "summary": report.summary,
-        }
-        doc.update(report.extra)
-    return json.dumps(doc, indent=2)
+        body["files"] = [
+            {"path": label, **_render_json_obj(result)} for label, result in doc.entries
+        ]
+    body["notes"] = list(doc.notes)
+    body["summary"] = doc.summary
+    body["extra"] = dict(doc.extra)
+    body["missed"] = doc.missed
+    return body
+
+
+def _render_json_report(doc: Document) -> str:
+    return json.dumps(_json_document(doc), indent=2)
 
 
 # ------------------------------------------------------------ public API
 
 def render_report(report: Report, fmt: str) -> str:
-    """Depth-2 entry point: pick the adapter and render one document."""
+    """Depth-2 entry point: assemble once, then let the adapter choose typography."""
+    doc = assemble(report)
     if fmt == "text":
-        return _render_text_report(report)
+        return _render_text_report(doc)
     if fmt == "markdown":
-        return _render_markdown_report(report)
+        return _render_markdown_report(doc)
     if fmt == "json":
-        return _render_json_report(report)
+        return _render_json_report(doc)
     raise ValueError(f"unknown format {fmt!r}; expected one of {FORMATS}")
 
 
