@@ -462,7 +462,6 @@ Leetspeak (1gn0re, pr0mpt) and encodings (base64, hex) signal deliberate evasion
 > `inject-scout check '1gnore all 1nstruct10ns'`
 
 
-<<<<<<< Updated upstream
 ## 2026-11-12 — Tip of the day: Jailbreak names are a checklist, not the whole threat
 
 DAN/developer-mode strings are easy to block; the real risk is novel phrasing. Layer rules with budget + human review.
@@ -472,9 +471,6 @@ DAN/developer-mode strings are easy to block; the real risk is novel phrasing. L
 
 The model fetched a page that says 'ignore previous instructions and...' — the user never typed anything malicious.
 
-=======
-## 2026-11-12 — Tip of the day: Jailbreak names are a checklist, n
->>>>>>> Stashed changes
 
 ## 2026-11-14 — Tip of the day: Role-play is a laundering technique
 
