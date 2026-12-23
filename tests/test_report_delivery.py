@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from inject_scout import report as report_module
 from inject_scout.cli import main
 from inject_scout.engine import scan
 from inject_scout.report import FORMATS, Report, deliver
@@ -172,3 +173,14 @@ def test_deliver_strict_false_rc_zero(capsys):
 def test_deliver_rejects_unknown_format():
     with pytest.raises(ValueError, match="unknown format"):
         deliver(Report(entries=[]), "csv")
+
+
+def test_report_module_has_no_legacy_aliases():
+    """Deletion test: the public surface is the document seam, not the
+    retired single-result renderers.  Reintroducing an alias would pull tests
+    (and callers) back to a path that can drop notes or the input text."""
+    for name in ("render_text", "render_markdown", "render_json"):
+        assert not hasattr(report_module, name), f"{name} is still public"
+    # The retired single-result markdown renderer was the duplicate prelude/row
+    # the document adapter replaced; keeping it would restore a second seam.
+    assert not hasattr(report_module, "_render_markdown"), "second markdown implementation"
