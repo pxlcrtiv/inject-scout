@@ -1,12 +1,14 @@
 """Report delivery: one seam, three adapters.
 
-Public surface: FORMATS, Report, Document, assemble, render_report, deliver,
-plus the three single-result renderers as public aliases.  Callers supply a
-Report and a format; `assemble` builds the Document once (entries -> notes ->
-summary, with extras and the missed count) and the adapters only decide
-typography.  Every adapter sees the same Document, so no format can drop a
-note or summary by branching on the entry count; the file/stdout sink and
-strict exit code live in `deliver`.
+Public surface: FORMATS, Report, Document, assemble, render_report, deliver.
+Callers supply a Report and a format; `assemble` builds the Document once
+(entries -> notes -> summary, with extras and the missed count) and the
+adapters only decide typography.  Every adapter sees the same Document, so no
+format can drop a note or summary by branching on the entry count; the
+file/stdout sink and strict exit code live in `deliver`.  There is no
+single-result renderer: callers wrap a lone ScanResult in a one-entry Report
+and it flows through the same adapters, so one check and one scan render
+identically.
 """
 
 from __future__ import annotations
@@ -102,25 +104,6 @@ def _render_text(result: ScanResult) -> str:
         lines.append(f"    fix: {f.rule.suggestion}")
         lines.append("")
     lines.append(result.summary())
-    return "\n".join(lines)
-
-
-def _render_markdown(result: ScanResult) -> str:
-    lines = [
-        "# inject-scout report",
-        "",
-        f"- **Input:** {len(result.text)} chars",
-        f"- **Score:** {result.score:.0f}/100 — band **{result.band}**",
-        f"- **Findings:** {result.errors} error(s), {result.warnings} warning(s), {result.infos} info",
-        "",
-        "| Severity | Rule | Category | Match | Explanation | Suggestion |",
-        "| --- | --- | --- | --- | --- | --- |",
-    ]
-    for f in result.findings:
-        esc = f.matched.replace("|", "\\|")
-        lines.append(
-            f"| {f.severity} | `{f.id}` | {f.category} | `{esc}` | {f.rule.explanation} | {f.rule.suggestion} |"
-        )
     return "\n".join(lines)
 
 
@@ -263,9 +246,3 @@ def deliver(report: Report, fmt: str, out: str | None = None, strict: bool = Fal
         sys.stdout.write(rendered.rstrip() + "\n")
     failed = any(entry[1].errors for entry in report.entries) or report.missed
     return 1 if (strict and failed) else 0
-
-
-# Keep the three renderers public for one release (tests import them).
-render_text = _render_text
-render_markdown = _render_markdown
-render_json = lambda result: json.dumps(_render_json_obj(result), indent=2)

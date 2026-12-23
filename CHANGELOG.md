@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Retired the legacy `render_text` / `render_markdown` / `render_json` aliases and
+  the duplicate single-result markdown renderer. All formats now render through
+  `render_report` from one assembled `Document`, so a single result and a scan
+  share one adapter per format and cannot diverge on notes, summary or input text.
+
 ## [0.1.0] — 2026-08-24
 
 ### Added
