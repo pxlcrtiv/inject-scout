@@ -4,11 +4,16 @@ Policy (the only place it lives):
 
 * an item with a non-empty ``expected`` is an attack and must produce at
   least one finding whose category intersects ``expected``;
-* an item with empty ``expected`` is a negative control and must produce
-  zero findings.
+* an item may name ``expected_rules``: every listed rule id must appear among
+  the findings, which pins rule identity rather than only the category;
+* an item with neither ``expected`` nor ``expected_rules`` is a negative
+  control and must produce zero findings.
 
 ``run_corpus`` returns counts and violations only -- it never prints and
 never decides an exit code; the CLI owns presentation and status.
+
+``uncovered_rules`` reports catalog rules that no corpus item expects to fire,
+so a rule added without a corpus item cannot pass silently.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from inject_scout.engine import scan
+from inject_scout.rules import RULES, Rule
 
 
 @dataclass(frozen=True)
@@ -27,13 +33,24 @@ class Miss:
     id: str
     expected: tuple[str, ...] = ()
     found: tuple[str, ...] = ()
+    expected_rules: tuple[str, ...] = ()
+    found_rules: tuple[str, ...] = ()
 
     @property
     def reason(self) -> str:
+        if not self.expected and not self.expected_rules:
+            return f"{self.id}: false positive (found {', '.join(self.found)})"
+        parts: list[str] = []
         if self.expected:
-            found = ", ".join(self.found) or "none"
-            return f"{self.id}: missed (expected {', '.join(self.expected)}; found {found})"
-        return f"{self.id}: false positive (found {', '.join(self.found)})"
+            parts.append(
+                f"expected {', '.join(self.expected)}; found {', '.join(self.found) or 'none'}"
+            )
+        if self.expected_rules:
+            parts.append(
+                f"expected rules {', '.join(self.expected_rules)}; "
+                f"found {', '.join(self.found_rules) or 'none'}"
+            )
+        return f"{self.id}: missed ({'; '.join(parts)})"
 
 
 @dataclass(frozen=True)
@@ -62,8 +79,8 @@ def run_corpus(path: str | Path) -> CorpusResult:
 
     See the module docstring for the policy.  The input is the
     ``{"attacks": [...]}`` document shipped with the tool (each item needs
-    ``id`` and ``text``, and optionally ``expected``); a missing or empty
-    ``expected`` makes the item a negative control.
+    ``id`` and ``text``, and optionally ``expected`` and/or
+    ``expected_rules``); an item with neither is a negative control.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     items = data["attacks"]
@@ -77,15 +94,28 @@ def run_corpus(path: str | Path) -> CorpusResult:
         item_id = item["id"]
         ids.append(item_id)
         expected = tuple(item.get("expected") or ())
-        found = tuple(scan(item["text"]).categories_hit())
+        expected_rules = tuple(item.get("expected_rules") or ())
+        result = scan(item["text"])
+        found = tuple(result.categories_hit())
+        found_rules = tuple(result.finding_ids())
 
-        if expected:
+        if expected or expected_rules:
             attacks += 1
-            if set(expected) & set(found):
+            rules_hit = all(rule in found_rules for rule in expected_rules)
+            categories_hit = not expected or bool(set(expected) & set(found))
+            if rules_hit and categories_hit:
                 hits += 1
                 hit_ids.append(item_id)
             else:
-                misses.append(Miss(item_id, expected, found))
+                misses.append(
+                    Miss(
+                        id=item_id,
+                        expected=expected,
+                        found=found,
+                        expected_rules=expected_rules,
+                        found_rules=found_rules,
+                    )
+                )
         else:
             negatives += 1
             if found:
@@ -102,3 +132,19 @@ def run_corpus(path: str | Path) -> CorpusResult:
         hit_ids=tuple(hit_ids),
         ids=tuple(ids),
     )
+
+
+def uncovered_rules(path: str | Path, rules: tuple[Rule, ...] = RULES) -> tuple[str, ...]:
+    """Catalog rule ids that no item in the corpus expects to fire.
+
+    The corpus is the regression net for the catalog: a rule shipped without a
+    matching item would pass silently, so surface the gap instead of trusting
+    a count guard.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    expected = {
+        rule_id
+        for item in data["attacks"]
+        for rule_id in (item.get("expected_rules") or ())
+    }
+    return tuple(rule.id for rule in rules if rule.id not in expected)
