@@ -121,7 +121,8 @@ controls) through one corpus harness. An attack counts as a hit only when a
 finding's category intersects `expected`; a benign control must produce zero
 findings. Any miss -- an undetected attack or a false positive -- is printed
 as `error: <id>: ...` and makes the demo exit 1, so it can fail CI.
-`--format json` adds the same counts and the detected/missed id lists;
+`--format json` adds the counts and the typed id lists (`detected`,
+`missed_ids` beside the `missed` count);
 `--corpus PATH` evaluates a different JSON corpus with the same `attacks`
 schema (each item: `id`, `text`, optional `expected`).
 

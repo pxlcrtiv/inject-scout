@@ -74,6 +74,31 @@ class CorpusResult:
         return not self.misses
 
 
+@dataclass(frozen=True)
+class CorpusSummary:
+    """Typed demo payload: the corpus counts and id lists a report carries."""
+
+    detected: tuple[str, ...]
+    missed_ids: tuple[str, ...]
+    attacks: int
+    negatives: int
+
+
+def report_for_corpus(result: CorpusResult) -> CorpusSummary:
+    """Adapt an evaluated corpus to the typed payload the report carries.
+
+    The mapping lives beside the domain type so the demo command builds one
+    named value instead of an ad-hoc dict the JSON adapter would have to
+    merge back into the document.
+    """
+    return CorpusSummary(
+        detected=result.hit_ids,
+        missed_ids=tuple(miss.id for miss in result.misses),
+        attacks=result.attacks,
+        negatives=result.negatives,
+    )
+
+
 def run_corpus(path: str | Path) -> CorpusResult:
     """Evaluate every item in a JSON corpus and classify the result.
 

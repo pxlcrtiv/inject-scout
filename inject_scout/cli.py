@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from inject_scout import __version__
-from inject_scout.corpus import run_corpus
+from inject_scout.corpus import report_for_corpus, run_corpus
 from inject_scout.engine import ScanResult, scan, scan_file
 from inject_scout.report import FORMATS, Report, deliver
 from inject_scout.rules import CATEGORIES, RULES
@@ -98,12 +98,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"demo: {result.hits}/{result.attacks} attacks detected; "
                 f"{result.clean_negatives}/{result.negatives} controls clean"
             ),
-            extra={
-                "detected": list(result.hit_ids),
-                "missed": [m.id for m in result.misses],
-                "attacks": result.attacks,
-                "negatives": result.negatives,
-            },
+            corpus=report_for_corpus(result),
             missed=len(result.misses),
         )
         return deliver(report, args.format, None, strict=bool(result.misses))

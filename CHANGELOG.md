@@ -10,6 +10,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the duplicate single-result markdown renderer. All formats now render through
   `render_report` from one assembled `Document`, so a single result and a scan
   share one adapter per format and cannot diverge on notes, summary or input text.
+- Demo reports carry a frozen `CorpusSummary` (built by `report_for_corpus`)
+  instead of the untyped `Report.extra` dict; JSON emits the typed ids and
+  counts directly, and the `body.update(extra)` override rule is gone.
 
 ## [0.1.0] — 2026-08-24
 
