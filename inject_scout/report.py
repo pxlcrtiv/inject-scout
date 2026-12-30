@@ -2,13 +2,13 @@
 
 Public surface: FORMATS, Report, Document, assemble, render_report, deliver.
 Callers supply a Report and a format; `assemble` builds the Document once
-(entries -> notes -> summary, with extras and the missed count) and the
-adapters only decide typography.  Every adapter sees the same Document, so no
-format can drop a note or summary by branching on the entry count; the
-file/stdout sink and strict exit code live in `deliver`.  There is no
-single-result renderer: callers wrap a lone ScanResult in a one-entry Report
-and it flows through the same adapters, so one check and one scan render
-identically.
+(entries -> notes -> summary, with the typed demo summary and the missed
+count) and the adapters only decide typography.  Every adapter sees the
+same Document, so no format can drop a note or summary by branching on the
+entry count; the file/stdout sink and strict exit code live in `deliver`.
+There is no single-result renderer: callers wrap a lone ScanResult in a
+one-entry Report and it flows through the same adapters, so one check and
+one scan render identically.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from inject_scout.corpus import CorpusSummary
 from inject_scout.engine import ScanResult
 from inject_scout.rules import Finding
 
@@ -36,14 +37,14 @@ class Report:
                single text run) and the file path for `scan`.
     * notes:   per-path read errors / missed corpus ids.
     * summary: demo summary line.
-    * extra:   demo payload fields.
-    * missed:  demo violations; `deliver` exits 1 under strict when set.
+    * corpus:  typed demo payload (CorpusSummary), None for other commands.
+    * missed:  demo violation count; `deliver` exits 1 under strict when set.
     """
 
     entries: list[tuple[str, ScanResult]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     summary: str | None = None
-    extra: dict = field(default_factory=dict)
+    corpus: CorpusSummary | None = None
     missed: int = 0
 
 
@@ -55,15 +56,16 @@ class Document:
     """The assembled report, independent of format.
 
     Built once per command by `assemble` and handed to every adapter.  The
-    fields are the whole payload: entries, notes, summary, extras and the
-    missed count, so an adapter cannot silently drop one.
+    fields are the whole payload: entries, notes, summary, the typed corpus
+    summary (demo only) and the missed count, so an adapter cannot silently
+    drop one.
     """
 
     entries: tuple[Entry, ...]
     notes: tuple[str, ...]
     summary: str | None
-    extra: dict
     missed: int
+    corpus: CorpusSummary | None = None
 
 
 def assemble(report: Report) -> Document:
@@ -72,7 +74,7 @@ def assemble(report: Report) -> Document:
         entries=tuple(report.entries),
         notes=tuple(report.notes),
         summary=report.summary,
-        extra=dict(report.extra),
+        corpus=report.corpus,
         missed=report.missed,
     )
 
@@ -189,10 +191,11 @@ def _render_markdown_report(doc: Document) -> str:
 def _json_document(doc: Document) -> dict:
     """One JSON document for every entry count; metadata is never dropped.
 
-    Structured keys (notes/summary/extra/missed) are laid down first, then
-    caller-supplied extras are applied last so they stay authoritative at
-    the top level -- matching the pre-refactor `doc.update(report.extra)`
-    ordering (e.g. demo's top-level `missed` id list beats the int count).
+    The single-result shape keeps the result object at the top level for
+    `check`/one-file `scan`; multi-entry reports wrap them under `files`.
+    Notes, summary and the missed count are always present.  A demo report
+    adds the typed corpus payload beside them: its id lists and counts are
+    emitted from CorpusSummary, so nothing overwrites a structured key.
     """
     body: dict = {}
     if len(doc.entries) == 1:
@@ -203,9 +206,12 @@ def _json_document(doc: Document) -> dict:
         ]
     body["notes"] = list(doc.notes)
     body["summary"] = doc.summary
-    body["extra"] = dict(doc.extra)
     body["missed"] = doc.missed
-    body.update(doc.extra)  # caller extras win (e.g. demo's missed id list beats this int)
+    if doc.corpus is not None:
+        body["detected"] = list(doc.corpus.detected)
+        body["missed_ids"] = list(doc.corpus.missed_ids)
+        body["attacks"] = doc.corpus.attacks
+        body["negatives"] = doc.corpus.negatives
     return body
 
 
